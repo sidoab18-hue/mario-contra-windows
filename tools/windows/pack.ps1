@@ -33,15 +33,23 @@ Copy-Item verification.json dist/portable/verification.json -Force
 
 Compress-Archive -Path dist/portable/* -DestinationPath "dist/mario-contra-$Version-win64.zip" -Force
 
-$iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
-if (-not $iscc) {
-  $candidates = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-                  "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
-  foreach ($c in $candidates) { if (Test-Path $c) { $iscc = Get-Item $c } }
+# Inno Setup 6 is preinstalled on the windows runner; locate it explicitly.
+$isccPath = $null
+$cmd = Get-Command iscc.exe -ErrorAction SilentlyContinue
+if ($cmd) { $isccPath = $cmd.Source }
+if (-not $isccPath) {
+  foreach ($c in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+                   "$env:ProgramFiles\Inno Setup 6\ISCC.exe")) {
+    if ($c -and (Test-Path -LiteralPath $c)) { $isccPath = $c }
+  }
 }
-if ($iscc -and (Test-Path -LiteralPath $iscc.FullName)) {
-  & "$($iscc.FullName)" "/DMyAppVersion=$Version" packaging/windows/installer.iss | Out-Host
+if ($isccPath) {
+  Write-Host "compiling the installer with $isccPath"
+  & $isccPath "/DMyAppVersion=$Version" "packaging/windows/installer.iss" | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed" }
+  $setup = Get-ChildItem dist -Filter '*setup*.exe' -ErrorAction SilentlyContinue
+  if (-not $setup) { Write-Host "WARNING: compiler ran but no setup exe was emitted" }
+  else { Write-Host "installer: $($setup[0].Name) $($setup[0].Length) bytes" }
 } else {
   Write-Host "iscc.exe not found - installer skipped (zip + portable tree still shipped)"
 }
