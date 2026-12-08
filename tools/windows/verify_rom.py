@@ -3,7 +3,7 @@
 verify_rom.py - refuse to package anything that is not the exact ROM contract.
 
 Contract (identical to the core repo's tools/checks/check_rom.py):
-  file  = 16 (iNES) + 16384 (PRG) + 8192 (CHR) = 24592 bytes
+  file  = 16 (iNES) + 32768 (PRG) + 8192 (CHR) = 40976 bytes
   banks = 1 PRG / 1 CHR, mapper 0 (NROM-128)
 Writes verification.json and exits non-zero on any mismatch.
 """
@@ -11,8 +11,8 @@ import hashlib
 import json
 import sys
 
-EXPECTED_SIZE = 24592
-EXPECTED_PRG = 16384
+EXPECTED_SIZE = 40976
+EXPECTED_PRG = 32768
 EXPECTED_CHR = 8192
 
 
