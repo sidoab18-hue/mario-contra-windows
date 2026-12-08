@@ -49,7 +49,13 @@ jobs:
       - name: smoke-run the packaged bundle (real emulator, fixed frame budget)
         run: |
           $env:MC_SMOKE_REPORT = "$PWD/smoke_report.txt"
-          Remove-Item -Force smoke_report.txt -ErrorAction SilentlyContinue
+          Remove-Item -Force smoke_report.txt,smoke_boot.txt -ErrorAction SilentlyContinue
+          # the Qt build needs a writable config dir; on a fresh profile it can
+          # otherwise sit in its first-run dialog and never start Lua
+          New-Item -ItemType Directory -Force -Path "$PWD\fceux_home" | Out-Null
+          $env:APPDATA = "$PWD\fceux_home"
+          $env:LOCALAPPDATA = "$PWD\fceux_home"
+          $env:HOME = "$PWD\fceux_home"
           Write-Host "starting dist/portable/emulator/fceux.exe"
           $p = Start-Process -FilePath "dist/portable/emulator/fceux.exe" `
                -ArgumentList '--sound','0','--loadlua',"$PWD/tools/windows/smoke.lua","$PWD/dist/portable/rom/mario-contra.nes" `
@@ -60,6 +66,7 @@ jobs:
           }
           Write-Host "--- emu.log ---"; Get-Content emu.log -Tail 20 -ErrorAction SilentlyContinue
           Write-Host "--- emu.err ---"; Get-Content emu.err -Tail 20 -ErrorAction SilentlyContinue
+          Write-Host "--- lua boot ---"; Get-Content smoke_boot.txt -ErrorAction SilentlyContinue
           Write-Host "--- smoke report ---"; Get-Content smoke_report.txt -ErrorAction SilentlyContinue
           python tools/windows/console_stats.py emu.log smoke_report.txt
 
@@ -72,6 +79,8 @@ jobs:
             verification.json
             playback_report.json
             smoke_report.txt
+            smoke_boot.txt
+            fceux_home.log
             emu.log
 
       - name: attach to a release when a tag is pushed

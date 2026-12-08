@@ -3,6 +3,13 @@
 -- so its stdout is not a reliable channel: the verdict is written to a report
 -- file that the workflow reads back.
 local report = os.getenv("MC_SMOKE_REPORT") or "smoke_report.txt"
+local boot = io.open("smoke_boot.txt", "wb")
+if boot then
+  boot:write("lua started at frame " .. tostring(emu.framecount()) .. "\n")
+  boot:write("report target: " .. report .. "\n")
+  for i = 1, #ARGV do boot:write("argv[" .. i .. "]=" .. tostring(ARGV[i]) .. "\n") end
+  boot:close()
+end
 local rom = emu.getrominfo and emu.getrominfo() or nil
 local start = emu.framecount()
 local max_frames = 600
