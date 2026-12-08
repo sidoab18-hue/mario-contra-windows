@@ -1,0 +1,80 @@
+name: windows-build
+on:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [core-rom-released]
+  schedule:
+    - cron: '0 4 * * 1'
+permissions:
+  contents: write
+env:
+  MC_VERSION: '0.1.0'
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+
+      - name: fetch the ROM from the core repository
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python tools/fetch_rom.py
+          if ($LASTEXITCODE -ne 0) { throw "could not fetch mario-contra.nes from the core repo" }
+
+      - name: fetch a real NES emulator (FCEUX, official win64 build)
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $url = 'https://github.com/TASEmulators/fceux/releases/download/v2.6.6/fceux-2.6.6-win64.zip'
+          try {
+            Invoke-WebRequest -Uri $url -OutFile fceux.zip -UseBasicParsing
+          } catch {
+            # fall back to the chocolatey package (same emulator, runner-managed)
+            choco install fceux -y --no-progress
+            $exe = (Get-Command fceux.exe -ErrorAction SilentlyContinue).Source
+            if (-not $exe) { throw "no fceux binary available on the runner" }
+            New-Item -ItemType Directory -Force -Path emulator | Out-Null
+            Copy-Item $exe emulator/fceux.exe -Force
+            exit 0
+          }
+          Expand-Archive fceux.zip -DestinationPath emulator -Force
+          $exe = Get-ChildItem emulator -Recurse -Filter fceux.exe | Select-Object -First 1
+          if (-not $exe) { throw "fceux.exe not found inside the release archive" }
+          Copy-Item $exe.FullName emulator/fceux.exe -Force
+          Get-ChildItem emulator -Filter '*.dll' -Recurse | ForEach-Object { Copy-Item $_.FullName emulator/ -Force }
+          Write-Host "emulator: $((Get-Item emulator/fceux.exe).Length) bytes"
+
+      - name: verify + package (zip, portable tree, installer)
+        run: pwsh -File tools/windows/pack.ps1 -Rom rom/mario-contra.nes -Version $env:MC_VERSION
+
+      - name: smoke-run the packaged bundle (real emulator, fixed frame budget)
+        run: |
+          $p = Start-Process -FilePath "dist/portable/emulator/fceux.exe" `
+               -ArgumentList '--sound 0','--loadlua',"$PWD/tools/windows/smoke.lua","$PWD/dist/portable/rom/mario-contra.nes" `
+               -RedirectStandardOutput emu.log -RedirectStandardError emu.err -PassThru
+          Start-Sleep -Seconds 25
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Get-Content emu.log -Tail 40
+          python tools/windows/console_stats.py emu.log
+
+      - name: publish artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mario-contra-windows
+          path: |
+            dist/**
+            verification.json
+            playback_report.json
+            emu.log
+
+      - name: attach to a release when a tag is pushed
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/mario-contra-${{ env.MC_VERSION }}-win64.zip
+            dist/mario-contra-${{ env.MC_VERSION }}-setup.exe
+            dist/verification.json

@@ -1,0 +1,21 @@
+{
+ "product": "mario-contra",
+ "platform": "windows-x64",
+ "rom": {
+  "path": "rom/mario-contra.nes",
+  "bytes": 24592,
+  "prg_bytes": 16384,
+  "chr_bytes": 8192,
+  "mapper": 0,
+  "tiles": "8x8 2bpp (2 x 4096 byte pattern tables)"
+ },
+ "emulator": {
+  "name": "fceux",
+  "path": "emulator/fceux.exe",
+  "source": "downloaded on the runner from the official FCEUX Windows release"
+ },
+ "launcher": "run.bat",
+ "installer": "installer.iss",
+ "layout": ["run.bat", "rom/", "emulator/", "docs/", "verification.json"],
+ "requires": ["Windows 10 x64 or newer"]
+}
