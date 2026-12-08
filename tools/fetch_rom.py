@@ -34,16 +34,32 @@ def gh(path):
 
 
 def download(url, accept='application/octet-stream'):
-    # GitHub artifact archives: the API rejects 'application/zip' and
-    # 'application/octet-stream' with HTTP 415, '*/*' is accepted (verified);
-    # release assets take application/octet-stream. urllib follows the signed
-    # blob redirect automatically.
+    """Download a GitHub API resource.
+
+    GitHub answers artifact/release downloads with a 302 to a signed blob URL
+    (different host). urllib would forward our Authorization header to that
+    host, which Azure rejects with 401, so the redirect is followed manually
+    and the Authorization header is only sent to api.github.com.
+    """
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
     req = urllib.request.Request(url, headers={'User-Agent': 'mario-contra-ci'})
     req.add_header('Accept', accept)
     if TOKEN:
         req.add_header('Authorization', 'Bearer ' + TOKEN)
-    with urllib.request.urlopen(req, timeout=300) as r:
-        return r.read()
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(req, timeout=300) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        if e.code not in (301, 302, 303, 307, 308):
+            raise
+        location = e.headers['Location']
+        blob = urllib.request.Request(location, headers={'User-Agent': 'mario-contra-ci'})
+        with urllib.request.urlopen(blob, timeout=300) as r:
+            return r.read()
 
 
 def from_release():
