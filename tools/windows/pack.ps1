@@ -39,8 +39,8 @@ if (-not $iscc) {
                   "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
   foreach ($c in $candidates) { if (Test-Path $c) { $iscc = Get-Item $c } }
 }
-if ($iscc) {
-  & $iscc.FullName "/DMyAppVersion=$Version" packaging/windows/installer.iss | Out-Host
+if ($iscc -and (Test-Path -LiteralPath $iscc.FullName)) {
+  & "$($iscc.FullName)" "/DMyAppVersion=$Version" packaging/windows/installer.iss | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed" }
 } else {
   Write-Host "iscc.exe not found - installer skipped (zip + portable tree still shipped)"
