@@ -25,28 +25,23 @@ jobs:
           python tools/fetch_rom.py
           if ($LASTEXITCODE -ne 0) { throw "could not fetch mario-contra.nes from the core repo" }
 
-      - name: fetch a real NES emulator (FCEUX, official win64 build)
+      - name: fetch a real NES emulator (FCEUX 2.8.0 official win64 build)
         run: |
           $ProgressPreference = 'SilentlyContinue'
           $url = 'https://github.com/TASEmulators/fceux/releases/download/v2.8.0/fceux-2.8.0-win64.zip'
-          try {
-            Invoke-WebRequest -Uri $url -OutFile fceux.zip -UseBasicParsing
-          } catch {
-            # fall back to the chocolatey package (same emulator, runner-managed)
-            choco install fceux -y --no-progress
-            $exe = (Get-Command fceux.exe -ErrorAction SilentlyContinue).Source
-            if (-not $exe) { throw "no fceux binary available on the runner" }
-            New-Item -ItemType Directory -Force -Path emulator | Out-Null
-            Copy-Item $exe emulator/fceux.exe -Force
-            exit 0
-          }
+          Invoke-WebRequest -Uri $url -OutFile fceux.zip -UseBasicParsing
           Expand-Archive fceux.zip -DestinationPath /tmp/fceux -Force
-          $exe = Get-ChildItem /tmp/fceux -Recurse -Filter fceux.exe | Select-Object -First 1
-          if (-not $exe) { throw "fceux.exe not found inside the release archive" }
+          Write-Host "archive content:"
+          Get-ChildItem /tmp/fceux -Recurse -File | Select-Object -First 12 | ForEach-Object { Write-Host "  $($_.Name) $($_.Length)" }
+          # the 2.8.0 archive ships fceux64.exe (the runtime's Lua/Qt DLLs sit next to it)
+          $exe = Get-ChildItem /tmp/fceux -Recurse -File -Include 'fceux.exe','fceux64.exe' | Select-Object -First 1
+          if (-not $exe) { throw "no fceux executable inside the release archive" }
           New-Item -ItemType Directory -Force -Path emulator | Out-Null
+          Get-ChildItem /tmp/fceux -File | Copy-Item -Destination emulator -Force
           Copy-Item $exe.FullName emulator/fceux.exe -Force
-          Get-ChildItem /tmp/fceux -Filter '*.dll' -Recurse | ForEach-Object { Copy-Item $_.FullName emulator/ -Force }
-          Write-Host "emulator: $((Get-Item emulator/fceux.exe).Length) bytes"
+          if (-not (Test-Path emulator/fceux.exe)) { throw "fceux.exe was not staged" }
+          Write-Host "emulator staged: $((Get-Item emulator/fceux.exe).Length) bytes (from $($exe.Name))"
+          Get-ChildItem emulator | Select-Object Name, Length | Format-Table | Out-Host
 
       - name: verify + package (zip, portable tree, installer)
         run: pwsh -File tools/windows/pack.ps1 -Rom rom/mario-contra.nes -Version $env:MC_VERSION
