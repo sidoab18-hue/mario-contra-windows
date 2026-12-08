@@ -52,9 +52,12 @@ def from_release():
 
 
 def from_artifact():
-    runs = json.loads(gh(f'/repos/{CORE}/actions/runs?per_page=20'))['workflow_runs']
+    runs = json.loads(gh(f'/repos/{CORE}/actions/runs?per_page=30'))['workflow_runs']
     for run in runs:
-        if run['name'] != 'build-rom' or run['conclusion'] != 'success':
+        if run['name'] != 'build-rom':
+            continue
+        # accept completed successes and the run that is still finishing
+        if run['conclusion'] not in ('success', None) or run['status'] not in ('completed', 'in_progress'):
             continue
         arts = json.loads(gh(f"/repos/{CORE}/actions/runs/{run['id']}/artifacts"))['artifacts']
         for a in arts:
