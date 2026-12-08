@@ -48,13 +48,20 @@ jobs:
 
       - name: smoke-run the packaged bundle (real emulator, fixed frame budget)
         run: |
+          $env:MC_SMOKE_REPORT = "$PWD/smoke_report.txt"
+          Remove-Item -Force smoke_report.txt -ErrorAction SilentlyContinue
+          Write-Host "starting dist/portable/emulator/fceux.exe"
           $p = Start-Process -FilePath "dist/portable/emulator/fceux.exe" `
-               -ArgumentList '--sound 0','--loadlua',"$PWD/tools/windows/smoke.lua","$PWD/dist/portable/rom/mario-contra.nes" `
+               -ArgumentList '--sound','0','--loadlua',"$PWD/tools/windows/smoke.lua","$PWD/dist/portable/rom/mario-contra.nes" `
                -RedirectStandardOutput emu.log -RedirectStandardError emu.err -PassThru
-          Start-Sleep -Seconds 25
-          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-          Get-Content emu.log -Tail 40
-          python tools/windows/console_stats.py emu.log
+          if (-not $p.WaitForExit(90000)) {
+            Write-Host "emulator still running after 90 s - stopping it (the frame budget is 600)"
+            Stop-Process -Id $p.Id -Force
+          }
+          Write-Host "--- emu.log ---"; Get-Content emu.log -Tail 20 -ErrorAction SilentlyContinue
+          Write-Host "--- emu.err ---"; Get-Content emu.err -Tail 20 -ErrorAction SilentlyContinue
+          Write-Host "--- smoke report ---"; Get-Content smoke_report.txt -ErrorAction SilentlyContinue
+          python tools/windows/console_stats.py emu.log smoke_report.txt
 
       - name: publish artefacts
         uses: actions/upload-artifact@v4
@@ -64,6 +71,7 @@ jobs:
             dist/**
             verification.json
             playback_report.json
+            smoke_report.txt
             emu.log
 
       - name: attach to a release when a tag is pushed

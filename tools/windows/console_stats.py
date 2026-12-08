@@ -1,27 +1,50 @@
 #!/usr/bin/env python3
-"""
-console_stats.py - turn the Windows smoke-run log into a playback report.
+"""console_stats.py - turn the Windows smoke run into a playback report.
 
-Fails when the emulator did not start, so a broken bundle can never be
-published. Writes playback_report.json next to the log.
+The packaged FCEUX build is a GUI binary whose stdout is unreliable, so the
+Lua smoke script writes a report file. The log is used only as a secondary
+source of information. The script fails when neither source proves playback.
 """
 import json
+import os
 import re
 import sys
 
-path = sys.argv[1] if len(sys.argv) > 1 else 'emu.log'
-log = open(path, encoding='utf-8', errors='replace').read()
-rep = {'log': path, 'log_lines': len(log.splitlines())}
+log_path = sys.argv[1] if len(sys.argv) > 1 else 'emu.log'
+report_path = sys.argv[2] if len(sys.argv) > 2 else 'smoke_report.txt'
+
+rep = {'log': log_path, 'report': report_path, 'started': False,
+       'frames_reported': 0, 'errors': []}
+
+log = ''
+if os.path.exists(log_path):
+    log = open(log_path, encoding='utf-8', errors='replace').read()
+rep['log_lines'] = len(log.splitlines())
 m = re.search(r'FCEUX\s*([0-9][0-9.]*)', log)
 rep['emulator'] = m.group(0).strip() if m else None
-frames = re.findall(r'(\d+)\s+frames', log)
-rep['frames_reported'] = max((int(f) for f in frames), default=0)
-rep['started'] = ('Starting FCEUX' in log) or (rep['emulator'] is not None)
-rep['errors'] = []
+if 'Starting FCEUX' in log:
+    rep['started'] = True
+
+if os.path.exists(report_path):
+    kv = {}
+    for line in open(report_path, encoding='utf-8', errors='replace'):
+        if '=' in line:
+            k, v = line.strip().split('=', 1)
+            kv[k] = v
+    rep['smoke'] = kv
+    rep['frames_reported'] = int(kv.get('frames', 0) or 0)
+    if kv.get('ok') == 'true':
+        rep['started'] = True
+    else:
+        rep['errors'].append('smoke report did not confirm playback')
+else:
+    rep['errors'].append('the Lua smoke report was not written')
+
 if not rep['started']:
     rep['errors'].append('emulator did not start')
-if not rep['emulator']:
+if not rep['emulator'] and not rep.get('smoke'):
     rep['errors'].append('emulator version not found in the log')
+
 json.dump(rep, open('playback_report.json', 'w'), indent=1)
 print(json.dumps(rep, indent=1))
 sys.exit(0 if not rep['errors'] else 1)
