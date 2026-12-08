@@ -25,23 +25,31 @@ jobs:
           python tools/fetch_rom.py
           if ($LASTEXITCODE -ne 0) { throw "could not fetch mario-contra.nes from the core repo" }
 
-      - name: fetch a real NES emulator (FCEUX 2.8.0 official win64 build)
+      - name: fetch a real NES emulator (FCEUX 2.8.0 official win64 builds)
         run: |
           $ProgressPreference = 'SilentlyContinue'
-          $url = 'https://github.com/TASEmulators/fceux/releases/download/v2.8.0/fceux-2.8.0-win64.zip'
-          Invoke-WebRequest -Uri $url -OutFile fceux.zip -UseBasicParsing
-          Expand-Archive fceux.zip -DestinationPath /tmp/fceux -Force
-          Write-Host "archive content:"
-          Get-ChildItem /tmp/fceux -Recurse -File | Select-Object -First 12 | ForEach-Object { Write-Host "  $($_.Name) $($_.Length)" }
-          # the 2.8.0 archive ships fceux64.exe (the runtime's Lua/Qt DLLs sit next to it)
-          $exe = Get-ChildItem /tmp/fceux -Recurse -File -Include 'fceux.exe','fceux64.exe' | Select-Object -First 1
-          if (-not $exe) { throw "no fceux executable inside the release archive" }
+          $base = 'https://github.com/TASEmulators/fceux/releases/download/v2.8.0'
           New-Item -ItemType Directory -Force -Path emulator | Out-Null
-          Get-ChildItem /tmp/fceux -File | Copy-Item -Destination emulator -Force
-          Copy-Item $exe.FullName emulator/fceux.exe -Force
-          if (-not (Test-Path emulator/fceux.exe)) { throw "fceux.exe was not staged" }
-          Write-Host "emulator staged: $((Get-Item emulator/fceux.exe).Length) bytes (from $($exe.Name))"
-          Get-ChildItem emulator | Select-Object Name, Length | Format-Table | Out-Host
+          function Stage-Emulator($zipName, $dest) {
+            Invoke-WebRequest -Uri "$base/$zipName" -OutFile "$env:TEMP\$zipName" -UseBasicParsing
+            Expand-Archive "$env:TEMP\$zipName" -DestinationPath $dest -Force
+            $exe = Get-ChildItem $dest -Recurse -File -Include 'fceux.exe','fceux64.exe' | Select-Object -First 1
+            if (-not $exe) { throw "no fceux executable inside $zipName" }
+            Write-Host "$zipName -> $($exe.Name) $($exe.Length) bytes"
+            return $exe
+          }
+          # the classic SDL/FCEUX surface (Lua --loadlua, no Qt) ...
+          $classic = Stage-Emulator 'fceux-2.8.0-win64.zip' "$env:TEMP\fx_classic"
+          Get-ChildItem "$env:TEMP\fx_classic" -File | Copy-Item -Destination emulator -Force
+          Copy-Item $classic.FullName emulator/fceux.exe -Force
+          # ... plus the full Qt build as an alternative front-end
+          New-Item -ItemType Directory -Force -Path emulator/qt | Out-Null
+          $qt = Stage-Emulator 'fceux-2.8.0-win64-QtSDL.zip' "$env:TEMP\fx_qt"
+          Copy-Item $qt.FullName emulator/qt/fceux-qt.exe -Force
+          $qtDir = $qt.DirectoryName
+          Get-ChildItem $qtDir -File -Include '*.dll','*.exe' | Copy-Item -Destination emulator/qt -Force
+          Write-Host "emulator staged:"
+          Get-ChildItem emulator -Recurse -File | Select-Object -First 15 Name, Length | Format-Table | Out-Host
 
       - name: verify + package (zip, portable tree, installer)
         run: pwsh -File tools/windows/pack.ps1 -Rom rom/mario-contra.nes -Version $env:MC_VERSION
