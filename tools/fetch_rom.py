@@ -33,12 +33,15 @@ def gh(path):
         return r.read()
 
 
-def download(url):
-    req = urllib.request.Request(url)
-    req.add_header('Accept', 'application/octet-stream')
+def download(url, accept='application/octet-stream'):
+    # GitHub artifact archives must be requested with Accept: application/zip,
+    # release assets with application/octet-stream. Following the redirect is
+    # automatic for urllib, so the signed blob URL keeps working.
+    req = urllib.request.Request(url, headers={'User-Agent': 'mario-contra-ci'})
+    req.add_header('Accept', accept)
     if TOKEN:
         req.add_header('Authorization', 'Bearer ' + TOKEN)
-    with urllib.request.urlopen(req, timeout=180) as r:
+    with urllib.request.urlopen(req, timeout=300) as r:
         return r.read()
 
 
@@ -63,7 +66,7 @@ def from_artifact():
         for a in arts:
             if a['name'] != 'mario-contra-rom' or a['expired']:
                 continue
-            blob = download(a['archive_download_url'])
+            blob = download(a['archive_download_url'], accept='application/zip')
             z = zipfile.ZipFile(io.BytesIO(blob))
             for n in z.namelist():
                 if n.endswith('.nes'):
