@@ -17,8 +17,9 @@ rep = {'log': log_path, 'report': report_path, 'started': False,
        'frames_reported': 0, 'errors': []}
 
 log = ''
-if os.path.exists(log_path):
-    log = open(log_path, encoding='utf-8', errors='replace').read()
+for candidate in (log_path, 'emu.err'):
+    if os.path.exists(candidate):
+        log += open(candidate, encoding='utf-8', errors='replace').read()
 rep['log_lines'] = len(log.splitlines())
 m = re.search(r'FCEUX\s*([0-9][0-9.]*)', log)
 rep['emulator'] = m.group(0).strip() if m else None
@@ -42,8 +43,10 @@ else:
 
 if not rep['started']:
     rep['errors'].append('emulator did not start')
+# the smoke report is the authoritative proof: a Qt GUI build can run the ROM
+# perfectly while writing nothing to a redirected stdout
 if not rep['emulator'] and not rep.get('smoke'):
-    rep['errors'].append('emulator version not found in the log')
+    rep['errors'].append('emulator version not found in the log, and no Lua report')
 
 json.dump(rep, open('playback_report.json', 'w'), indent=1)
 print(json.dumps(rep, indent=1))

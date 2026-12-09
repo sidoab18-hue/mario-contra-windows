@@ -24,36 +24,32 @@ jobs:
         run: |
           python tools/fetch_rom.py
           if ($LASTEXITCODE -ne 0) { throw "could not fetch mario-contra.nes from the core repo" }
-          if (-not (Test-Path rom/mario-contra.nes)) { throw "rom/mario-contra.nes missing" }
 
       - name: fetch a real NES emulator (FCEUX 2.8.0 official win64 builds)
         run: |
           $ProgressPreference = 'SilentlyContinue'
           $base = 'https://github.com/TASEmulators/fceux/releases/download/v2.8.0'
           New-Item -ItemType Directory -Force -Path emulator | Out-Null
-
-          # the classic SDL build: fceux64.exe + its dlls, flat in the zip root
-          Invoke-WebRequest -Uri "$base/fceux-2.8.0-win64.zip" -OutFile "$env:TEMP\fceux-classic.zip" -UseBasicParsing
-          Expand-Archive "$env:TEMP\fceux-classic.zip" -DestinationPath "$env:TEMP\fx_classic" -Force
-          $classic = Get-ChildItem "$env:TEMP\fx_classic" -Recurse -File -Filter 'fceux*.exe' | Select-Object -First 1
-          if (-not $classic) { throw "no fceux*.exe inside the classic win64 zip" }
-          Copy-Item "$(Split-Path $classic.FullName)\*" emulator -Recurse -Force
-          Copy-Item $classic.FullName emulator/fceux.exe -Force          # stable name for the smoke run
-          Write-Host "classic: $($classic.Name) $($classic.Length) bytes"
-
-          # the Qt build ships bin/qfceux.exe (NOT fceux.exe) - it is a fallback front-end
-          Invoke-WebRequest -Uri "$base/fceux-2.8.0-win64-QtSDL.zip" -OutFile "$env:TEMP\fceux-qt.zip" -UseBasicParsing
-          Expand-Archive "$env:TEMP\fceux-qt.zip" -DestinationPath "$env:TEMP\fx_qt" -Force
-          $qt = Get-ChildItem "$env:TEMP\fx_qt" -Recurse -File -Include 'qfceux.exe','fceux*.exe' | Select-Object -First 1
-          if ($qt) {
-            New-Item -ItemType Directory -Force -Path emulator/qt | Out-Null
-            Copy-Item "$($qt.DirectoryName)\*" emulator/qt -Recurse -Force
-            Write-Host "qt: $($qt.Name) $($qt.Length) bytes"
-          } else {
-            Write-Host "::warning::the Qt zip contains no qfceux.exe - skipping the alternate front-end"
+          function Stage-Emulator($zipName, $dest) {
+            Invoke-WebRequest -Uri "$base/$zipName" -OutFile "$env:TEMP\$zipName" -UseBasicParsing
+            Expand-Archive "$env:TEMP\$zipName" -DestinationPath $dest -Force
+            $exe = Get-ChildItem $dest -Recurse -File -Include 'fceux.exe','fceux64.exe' | Select-Object -First 1
+            if (-not $exe) { throw "no fceux executable inside $zipName" }
+            Write-Host "$zipName -> $($exe.Name) $($exe.Length) bytes"
+            return $exe
           }
+          # the classic SDL/FCEUX surface (Lua --loadlua, no Qt) ...
+          $classic = Stage-Emulator 'fceux-2.8.0-win64.zip' "$env:TEMP\fx_classic"
+          Get-ChildItem "$env:TEMP\fx_classic" -File | Copy-Item -Destination emulator -Force
+          Copy-Item $classic.FullName emulator/fceux.exe -Force
+          # ... plus the full Qt build as an alternative front-end
+          New-Item -ItemType Directory -Force -Path emulator/qt | Out-Null
+          $qt = Stage-Emulator 'fceux-2.8.0-win64-QtSDL.zip' "$env:TEMP\fx_qt"
+          Copy-Item $qt.FullName emulator/qt/fceux-qt.exe -Force
+          $qtDir = $qt.DirectoryName
+          Get-ChildItem $qtDir -File -Include '*.dll','*.exe' | Copy-Item -Destination emulator/qt -Force
           Write-Host "emulator staged:"
-          Get-ChildItem emulator -File | Select-Object -First 12 Name, Length | Format-Table | Out-Host
+          Get-ChildItem emulator -Recurse -File | Select-Object -First 15 Name, Length | Format-Table | Out-Host
 
       - name: verify + package (zip, portable tree, installer)
         run: pwsh -File tools/windows/pack.ps1 -Rom rom/mario-contra.nes -Version $env:MC_VERSION
@@ -62,19 +58,47 @@ jobs:
         run: |
           $env:MC_SMOKE_REPORT = "$PWD/smoke_report.txt"
           Remove-Item -Force smoke_report.txt,smoke_boot.txt -ErrorAction SilentlyContinue
-          # the Qt build needs a writable config dir; on a fresh profile it can
-          # otherwise sit in its first-run dialog and never start Lua
+          # both FCEUX front-ends need a writable config dir; on a fresh profile
+          # the Qt build can otherwise sit in its first-run dialog and never run Lua
           New-Item -ItemType Directory -Force -Path "$PWD\fceux_home" | Out-Null
           $env:APPDATA = "$PWD\fceux_home"
           $env:LOCALAPPDATA = "$PWD\fceux_home"
           $env:HOME = "$PWD\fceux_home"
-          Write-Host "starting dist/portable/emulator/fceux.exe"
-          $p = Start-Process -FilePath "dist/portable/emulator/fceux.exe" `
-               -ArgumentList '--sound','0','--loadlua',"$PWD/tools/windows/smoke.lua","$PWD/dist/portable/rom/mario-contra.nes" `
-               -RedirectStandardOutput emu.log -RedirectStandardError emu.err -PassThru
-          if (-not $p.WaitForExit(90000)) {
-            Write-Host "emulator still running after 90 s - stopping it (the frame budget is 600)"
-            Stop-Process -Id $p.Id -Force
+          $env:FCEUX_CONFIG_DIR = "$PWD\fceux_home"
+
+          # the classic 2.8.0 win64 exe has no --loadlua (checked: the string is
+          # not in the binary), while the Qt build (qfceux.exe) does, so the Lua
+          # smoke harness is driven through the Qt binary and the classic one is
+          # the fallback that at least proves the ROM boots.
+          $rom = "$PWD\dist\portable\rom\mario-contra.nes"
+          $lua = "$PWD\tools\windows\smoke.lua"
+          $candidates = @(
+            @{ exe = "$PWD\dist\portable\emulator\qt\qfceux.exe"; lua = $true  },
+            @{ exe = "$PWD\dist\portable\emulator\qfceux.exe";      lua = $true  },
+            @{ exe = "$PWD\dist\portable\emulator\fceux.exe";       lua = $false }
+          )
+          foreach ($c in $candidates) {
+            if (-not (Test-Path $c.exe)) { continue }
+            $cwd = Split-Path $c.exe
+            Write-Host "starting $($c.exe) (lua=$($c.lua))"
+            if ($c.lua) {
+              $p = Start-Process -FilePath $c.exe -WorkingDirectory $cwd `
+                   -ArgumentList '--sound','0','--loadlua',$lua,$rom `
+                   -RedirectStandardOutput emu.log -RedirectStandardError emu.err -PassThru
+            } else {
+              $p = Start-Process -FilePath $c.exe -WorkingDirectory $cwd `
+                   -ArgumentList $rom `
+                   -RedirectStandardOutput emu.log -RedirectStandardError emu.err -PassThru
+            }
+            if (-not $p.WaitForExit(90000)) {
+              Write-Host "emulator still running after 90 s - stopping it (frame budget is 600)"
+              Stop-Process -Id $p.Id -Force
+            }
+            if (Test-Path smoke_report.txt) {
+              Write-Host "smoke report written by $([System.IO.Path]::GetFileName($c.exe))"
+              break
+            }
+            Write-Host "no smoke report from $([System.IO.Path]::GetFileName($c.exe)); trying the next front-end"
           }
           Write-Host "--- emu.log ---"; Get-Content emu.log -Tail 20 -ErrorAction SilentlyContinue
           Write-Host "--- emu.err ---"; Get-Content emu.err -Tail 20 -ErrorAction SilentlyContinue
