@@ -30,7 +30,7 @@ def main(path):
         rep['chr_banks'] = data[5]
         rep['mapper'] = (data[6] >> 4) | (data[7] & 0xF0)
         if data[4] * 16384 != EXPECTED_PRG:
-            errs.append('PRG is not 16384 bytes')
+            errs.append('PRG is not the expected size (NROM-256: 32768 bytes)')
         if data[5] * 8192 != EXPECTED_CHR:
             errs.append('CHR is not 8192 bytes')
         if rep['mapper'] != 0:
