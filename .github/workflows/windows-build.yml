@@ -57,6 +57,26 @@ jobs:
       - name: verify + package (zip, portable tree, installer)
         run: pwsh -File tools/windows/pack.ps1 -Rom rom/mario-contra.nes -Version $env:MC_VERSION
 
+      - name: give the runner a virtual audio endpoint
+        # FCEUX refuses to start its video loop while its sound buffers fail to
+        # open: the modal "Couldn't initialize sound buffers" box becomes the
+        # main window and no frame is ever drawn. Windows' own Null audio driver
+        # gives it a device, which is all the smoke run needs.
+        continue-on-error: true
+        run: |
+          $devcon = "$env:TEMP\devcon.exe"
+          try {
+            Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/DirectXMan12/devcon/main/devcon.exe' -OutFile $devcon -UseBasicParsing
+          } catch { Write-Host "::warning::devcon download failed, continuing" }
+          try {
+            pnputil /add-driver "$env:SystemRoot\inf\wdmaudio.inf" /install | Out-Host
+            if (Test-Path $devcon) {
+              & $devcon install "$env:SystemRoot\inf\wdmaudio.inf" "MMDRV\NULL_AUDIO" | Out-Host
+            }
+          } catch { Write-Host "::warning::could not install a null audio device: $_" }
+          Get-Service Audiosrv | Restart-Service -Force -ErrorAction SilentlyContinue
+          Get-CimInstance Win32_SoundDevice | Select-Object Name, Status | Format-Table | Out-Host
+
       - name: smoke-run the packaged bundle (real emulator, window proof)
         run: |
           $env:MC_SMOKE_REPORT = "$PWD/smoke_report.txt"
@@ -87,6 +107,20 @@ jobs:
                  -ArgumentList $argList -WindowStyle Maximized `
                  -RedirectStandardOutput emu.log -RedirectStandardError emu.err -PassThru
             Start-Sleep -Seconds 8
+            # a modal error box steals MainWindowHandle; press Enter / click OK
+            try {
+              $sh = New-Object -ComObject WScript.Shell
+              for ($k = 0; $k -lt 3; $k++) {
+                $sh.AppActivate($p.Id) | Out-Null
+                Start-Sleep -Milliseconds 400
+                $sh.SendKeys('{ENTER}')
+                Start-Sleep -Milliseconds 400
+              }
+              $p.Refresh()
+              if ($p.MainWindowTitle -like '*Error*' -or $p.MainWindowTitle -like '*FCEUX Error*') {
+                Write-Host "emulator is still showing a modal '$($p.MainWindowTitle)' dialog"
+              }
+            } catch { Write-Host "could not dismiss a modal dialog: $_" }
             $p.Refresh()
             Write-Host ("process state: exited={0} window='{1}' handle={2}" -f `
                         $p.HasExited, $p.MainWindowTitle, $p.MainWindowHandle)
