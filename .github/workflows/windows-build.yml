@@ -30,26 +30,29 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           $base = 'https://github.com/TASEmulators/fceux/releases/download/v2.8.0'
           New-Item -ItemType Directory -Force -Path emulator | Out-Null
-          function Stage-Emulator($zipName, $dest) {
-            Invoke-WebRequest -Uri "$base/$zipName" -OutFile "$env:TEMP\$zipName" -UseBasicParsing
-            Expand-Archive "$env:TEMP\$zipName" -DestinationPath $dest -Force
-            $exe = Get-ChildItem $dest -Recurse -File -Include 'fceux.exe','fceux64.exe' | Select-Object -First 1
-            if (-not $exe) { throw "no fceux executable inside $zipName" }
-            Write-Host "$zipName -> $($exe.Name) $($exe.Length) bytes"
-            return $exe
+
+          # the classic SDL build: fceux64.exe + its dlls, flat in the zip root
+          Invoke-WebRequest -Uri "$base/fceux-2.8.0-win64.zip" -OutFile "$env:TEMP\fceux-classic.zip" -UseBasicParsing
+          Expand-Archive "$env:TEMP\fceux-classic.zip" -DestinationPath "$env:TEMP\fx_classic" -Force
+          $classic = Get-ChildItem "$env:TEMP\fx_classic" -Recurse -File -Filter 'fceux*.exe' | Select-Object -First 1
+          if (-not $classic) { throw "no fceux*.exe inside the classic win64 zip" }
+          Copy-Item "$(Split-Path $classic.FullName)\*" emulator -Recurse -Force
+          Copy-Item $classic.FullName emulator/fceux.exe -Force          # stable name for the smoke run
+          Write-Host "classic: $($classic.Name) $($classic.Length) bytes"
+
+          # the Qt build ships bin/qfceux.exe (NOT fceux.exe) - it is a fallback front-end
+          Invoke-WebRequest -Uri "$base/fceux-2.8.0-win64-QtSDL.zip" -OutFile "$env:TEMP\fceux-qt.zip" -UseBasicParsing
+          Expand-Archive "$env:TEMP\fceux-qt.zip" -DestinationPath "$env:TEMP\fx_qt" -Force
+          $qt = Get-ChildItem "$env:TEMP\fx_qt" -Recurse -File -Include 'qfceux.exe','fceux*.exe' | Select-Object -First 1
+          if ($qt) {
+            New-Item -ItemType Directory -Force -Path emulator/qt | Out-Null
+            Copy-Item "$($qt.DirectoryName)\*" emulator/qt -Recurse -Force
+            Write-Host "qt: $($qt.Name) $($qt.Length) bytes"
+          } else {
+            Write-Host "::warning::the Qt zip contains no qfceux.exe - skipping the alternate front-end"
           }
-          # the classic SDL/FCEUX surface (Lua --loadlua, no Qt) ...
-          $classic = Stage-Emulator 'fceux-2.8.0-win64.zip' "$env:TEMP\fx_classic"
-          Get-ChildItem "$env:TEMP\fx_classic" -File | Copy-Item -Destination emulator -Force
-          Copy-Item $classic.FullName emulator/fceux.exe -Force
-          # ... plus the full Qt build as an alternative front-end
-          New-Item -ItemType Directory -Force -Path emulator/qt | Out-Null
-          $qt = Stage-Emulator 'fceux-2.8.0-win64-QtSDL.zip' "$env:TEMP\fx_qt"
-          Copy-Item $qt.FullName emulator/qt/fceux-qt.exe -Force
-          $qtDir = $qt.DirectoryName
-          Get-ChildItem $qtDir -File -Include '*.dll','*.exe' | Copy-Item -Destination emulator/qt -Force
           Write-Host "emulator staged:"
-          Get-ChildItem emulator -Recurse -File | Select-Object -First 15 Name, Length | Format-Table | Out-Host
+          Get-ChildItem emulator -File | Select-Object -First 12 Name, Length | Format-Table | Out-Host
 
       - name: verify + package (zip, portable tree, installer)
         run: pwsh -File tools/windows/pack.ps1 -Rom rom/mario-contra.nes -Version $env:MC_VERSION
