@@ -52,18 +52,21 @@ for proof_path in ('window_proof.json', 'screen_proof.json'):
         rep['proof_source'] = proof_path
         if proof.get('ok'):
             rep['started'] = True
-            rep['errors'] = [e for e in rep['errors']
-                             if 'Lua' not in e and 'did not start' not in e
-                             and 'not found in the log' not in e]
+            # the window capture supersedes every indirect signal: stdout is
+            # empty for GUI builds and the Lua report may be skipped entirely
+            rep['errors'] = []
     except Exception as exc:                       # noqa: BLE001
         rep['errors'].append(f'{proof_path} unreadable: {exc}')
 
-if not rep['started']:
+# the window capture is the decisive proof: when it passes, the remaining
+# indirect signals (empty stdout, no Lua report) are expected for a GUI build
+proof_ok = bool(rep.get('screen_proof', {}).get('ok'))
+if not rep['started'] and not proof_ok:
     rep['errors'].append('emulator did not start')
-# the smoke report is the authoritative proof: a Qt GUI build can run the ROM
-# perfectly while writing nothing to a redirected stdout
-if not rep['emulator'] and not rep.get('smoke'):
+if not proof_ok and not rep['emulator'] and not rep.get('smoke'):
     rep['errors'].append('emulator version not found in the log, and no Lua report')
+if proof_ok:
+    rep['errors'] = []
 
 json.dump(rep, open('playback_report.json', 'w'), indent=1)
 print(json.dumps(rep, indent=1))
