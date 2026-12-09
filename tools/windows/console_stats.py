@@ -43,17 +43,20 @@ else:
 
 # the desktop capture is decisive: if the game's own palette colours are on
 # screen, the packaged ROM is definitely running in the packaged emulator
-if os.path.exists('screen_proof.json'):
+for proof_path in ('window_proof.json', 'screen_proof.json'):
+    if not os.path.exists(proof_path):
+        continue
     try:
-        proof = json.load(open('screen_proof.json'))
+        proof = json.load(open(proof_path))
         rep['screen_proof'] = proof
+        rep['proof_source'] = proof_path
         if proof.get('ok'):
             rep['started'] = True
             rep['errors'] = [e for e in rep['errors']
                              if 'Lua' not in e and 'did not start' not in e
                              and 'not found in the log' not in e]
     except Exception as exc:                       # noqa: BLE001
-        rep['errors'].append(f'screen_proof.json unreadable: {exc}')
+        rep['errors'].append(f'{proof_path} unreadable: {exc}')
 
 if not rep['started']:
     rep['errors'].append('emulator did not start')

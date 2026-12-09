@@ -57,62 +57,55 @@ jobs:
       - name: verify + package (zip, portable tree, installer)
         run: pwsh -File tools/windows/pack.ps1 -Rom rom/mario-contra.nes -Version $env:MC_VERSION
 
-      - name: smoke-run the packaged bundle (real emulator, screen proof)
+      - name: smoke-run the packaged bundle (real emulator, window proof)
         run: |
           $env:MC_SMOKE_REPORT = "$PWD/smoke_report.txt"
-          Remove-Item -Force smoke_report.txt,smoke_boot.txt,screen_proof.json -ErrorAction SilentlyContinue
-          # both FCEUX front-ends need a writable config dir; on a fresh profile
-          # the Qt build can otherwise sit in its first-run dialog and never run Lua
+          Remove-Item -Force smoke_report.txt,smoke_boot.txt,screen_proof.json,window_proof.json -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path "$PWD\fceux_home" | Out-Null
           $env:APPDATA = "$PWD\fceux_home"
           $env:LOCALAPPDATA = "$PWD\fceux_home"
           $env:HOME = "$PWD\fceux_home"
           $env:FCEUX_CONFIG_DIR = "$PWD\fceux_home"
-          # keep SDL away from the (absent) sound card and off a GPU the runner
-          # does not have; otherwise FCEUX opens a modal "Couldn't initialize
-          # sound. Sound disabled." box and its message loop never paints again
+          # no audio device on a runner: without this FCEUX opens a modal
+          # "Couldn't initialize sound" box and never gets to paint a frame
           $env:SDL_AUDIODRIVER = 'dummy'
           $env:SDL_VIDEODRIVER = 'windows'
 
           $rom = "$PWD\dist\portable\rom\mario-contra.nes"
           $lua = "$PWD\tools\windows\smoke.lua"
-          $candidates = @(
-            @{ exe = "$PWD\dist\portable\emulator\qt\qfceux.exe"; lua = $true  },
-            @{ exe = "$PWD\dist\portable\emulator\fceux.exe";    lua = $false }
-          )
           $verified = $false
+          $candidates = @(
+            @{ exe = "$PWD\dist\portable\emulator\qt\qfceux.exe"; name = 'qfceux'; lua = $true  },
+            @{ exe = "$PWD\dist\portable\emulator\fceux.exe";    name = 'fceux';  lua = $false }
+          )
           foreach ($c in $candidates) {
             if (-not (Test-Path $c.exe)) { continue }
             Write-Host "starting $($c.exe) (lua=$($c.lua))"
             if ($c.lua) { $argList = @('--sound','0','--loadlua',$lua,$rom) }
             else        { $argList = @('--sound','0',$rom) }
-            # -WindowStyle Maximized + AppActivate: a modal FCEUX dialog plus an
-            # occluded window is exactly what produced the empty capture before
             $p = Start-Process -FilePath $c.exe -WorkingDirectory (Split-Path $c.exe) `
                  -ArgumentList $argList -WindowStyle Maximized `
                  -RedirectStandardOutput emu.log -RedirectStandardError emu.err -PassThru
-            Start-Sleep -Seconds 6
-            try {
-              $sh = New-Object -ComObject WScript.Shell
-              $sh.AppActivate($p.Id) | Out-Null
-            } catch { Write-Host "could not focus the emulator window: $_" }
-
-            # sample the screen a few times: the ROM needs a moment to build the
-            # level, and the proof must be a frame from *this* game
-            for ($i = 1; $i -le 4; $i++) {
-              Start-Sleep -Seconds 8
-              pwsh -File tools/windows/grab_screen.ps1 -Out screen_capture.png -Json screen_proof.json | Out-Null
-              $proof = Get-Content screen_proof.json -Raw | ConvertFrom-Json
-              Write-Host ("attempt {0}: sky={1} ground={2} brick={3} hud={4} ok={5}" -f `
-                          $i, $proof.sky, $proof.ground, $proof.brick, $proof.hud, $proof.ok)
-              if ($proof.ok) { $verified = $true; break }
+            Start-Sleep -Seconds 8
+            $p.Refresh()
+            Write-Host ("process state: exited={0} window='{1}' handle={2}" -f `
+                        $p.HasExited, $p.MainWindowTitle, $p.MainWindowHandle)
+            # capture the EMULATOR'S OWN window: whatever else is on the desktop
+            # cannot contribute pixels, so a positive match proves the ROM ran
+            pwsh -File tools/windows/capture_emulator_window.ps1 `
+                 -ProcessName $c.name -Out window_capture.png -Json window_proof.json -WaitSeconds 25
+            if (Test-Path window_proof.json) {
+              $proof = Get-Content window_proof.json -Raw | ConvertFrom-Json
+              Write-Host ("window proof: title='{0}' sky={1} ground={2} brick={3} hud={4} ok={5}" -f `
+                          $proof.title, $proof.sky, $proof.ground, $proof.brick, $proof.hud, $proof.ok)
+              if ($proof.ok) { $verified = $true }
             }
             if ($verified) {
-              Write-Host "the emulator is rendering the ROM ($([System.IO.Path]::GetFileName($c.exe)))"
+              Write-Host "the packaged emulator is rendering the packaged ROM ($($c.name))"
               break
             }
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-            Write-Host "no game frame from $([System.IO.Path]::GetFileName($c.exe)); trying the next front-end"
+            Write-Host "no rendered frame from $($c.name); trying the next front-end"
           }
           Write-Host "--- emu.log ---"; Get-Content emu.log -Tail 20 -ErrorAction SilentlyContinue
           Write-Host "--- emu.err ---"; Get-Content emu.err -Tail 20 -ErrorAction SilentlyContinue
@@ -131,6 +124,8 @@ jobs:
             playback_report.json
             smoke_report.txt
             smoke_boot.txt
+            window_capture.png
+            window_proof.json
             screen_capture.png
             screen_proof.json
             fceux_home.log
