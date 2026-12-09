@@ -68,43 +68,51 @@ jobs:
           $env:LOCALAPPDATA = "$PWD\fceux_home"
           $env:HOME = "$PWD\fceux_home"
           $env:FCEUX_CONFIG_DIR = "$PWD\fceux_home"
+          # keep SDL away from the (absent) sound card and off a GPU the runner
+          # does not have; otherwise FCEUX opens a modal "Couldn't initialize
+          # sound. Sound disabled." box and its message loop never paints again
+          $env:SDL_AUDIODRIVER = 'dummy'
+          $env:SDL_VIDEODRIVER = 'windows'
 
           $rom = "$PWD\dist\portable\rom\mario-contra.nes"
           $lua = "$PWD\tools\windows\smoke.lua"
           $candidates = @(
             @{ exe = "$PWD\dist\portable\emulator\qt\qfceux.exe"; lua = $true  },
-            @{ exe = "$PWD\dist\portable\emulator\qfceux.exe";      lua = $true  },
-            @{ exe = "$PWD\dist\portable\emulator\fceux.exe";       lua = $false }
+            @{ exe = "$PWD\dist\portable\emulator\fceux.exe";    lua = $false }
           )
-          $ran = $null
+          $verified = $false
           foreach ($c in $candidates) {
             if (-not (Test-Path $c.exe)) { continue }
             Write-Host "starting $($c.exe) (lua=$($c.lua))"
-            if ($c.lua) {
-              $args = @('--sound','0','--loadlua',$lua,$rom)
-            } else {
-              $args = @($rom)
-            }
+            if ($c.lua) { $argList = @('--sound','0','--loadlua',$lua,$rom) }
+            else        { $argList = @('--sound','0',$rom) }
+            # -WindowStyle Maximized + AppActivate: a modal FCEUX dialog plus an
+            # occluded window is exactly what produced the empty capture before
             $p = Start-Process -FilePath $c.exe -WorkingDirectory (Split-Path $c.exe) `
-                 -ArgumentList $args `
+                 -ArgumentList $argList -WindowStyle Maximized `
                  -RedirectStandardOutput emu.log -RedirectStandardError emu.err -PassThru
-            $ran = $p
-            # give the ROM time to boot and play its scripted input, then prove
-            # from OUTSIDE the emulator that a real frame is on screen
-            Start-Sleep -Seconds 25
-            pwsh -File tools/windows/grab_screen.ps1 -Out screen_capture.png -Json screen_proof.json
-            $proof = Get-Content screen_proof.json -Raw | ConvertFrom-Json
-            if ($proof.ok) {
-              Write-Host "the emulator is rendering the ROM (qfceux/fceux frame found on screen)"
+            Start-Sleep -Seconds 6
+            try {
+              $sh = New-Object -ComObject WScript.Shell
+              $sh.AppActivate($p.Id) | Out-Null
+            } catch { Write-Host "could not focus the emulator window: $_" }
+
+            # sample the screen a few times: the ROM needs a moment to build the
+            # level, and the proof must be a frame from *this* game
+            for ($i = 1; $i -le 4; $i++) {
+              Start-Sleep -Seconds 8
+              pwsh -File tools/windows/grab_screen.ps1 -Out screen_capture.png -Json screen_proof.json | Out-Null
+              $proof = Get-Content screen_proof.json -Raw | ConvertFrom-Json
+              Write-Host ("attempt {0}: sky={1} ground={2} brick={3} hud={4} ok={5}" -f `
+                          $i, $proof.sky, $proof.ground, $proof.brick, $proof.hud, $proof.ok)
+              if ($proof.ok) { $verified = $true; break }
+            }
+            if ($verified) {
+              Write-Host "the emulator is rendering the ROM ($([System.IO.Path]::GetFileName($c.exe)))"
               break
             }
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
             Write-Host "no game frame from $([System.IO.Path]::GetFileName($c.exe)); trying the next front-end"
-            $ran = $null
-          }
-          if ($ran -and -not $ran.HasExited) {
-            Start-Sleep -Seconds 5
-            Stop-Process -Id $ran.Id -Force
           }
           Write-Host "--- emu.log ---"; Get-Content emu.log -Tail 20 -ErrorAction SilentlyContinue
           Write-Host "--- emu.err ---"; Get-Content emu.err -Tail 20 -ErrorAction SilentlyContinue
