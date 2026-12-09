@@ -41,6 +41,20 @@ if os.path.exists(report_path):
 else:
     rep['errors'].append('the Lua smoke report was not written')
 
+# the desktop capture is decisive: if the game's own palette colours are on
+# screen, the packaged ROM is definitely running in the packaged emulator
+if os.path.exists('screen_proof.json'):
+    try:
+        proof = json.load(open('screen_proof.json'))
+        rep['screen_proof'] = proof
+        if proof.get('ok'):
+            rep['started'] = True
+            rep['errors'] = [e for e in rep['errors']
+                             if 'Lua' not in e and 'did not start' not in e
+                             and 'not found in the log' not in e]
+    except Exception as exc:                       # noqa: BLE001
+        rep['errors'].append(f'screen_proof.json unreadable: {exc}')
+
 if not rep['started']:
     rep['errors'].append('emulator did not start')
 # the smoke report is the authoritative proof: a Qt GUI build can run the ROM

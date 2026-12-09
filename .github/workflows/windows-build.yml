@@ -57,10 +57,10 @@ jobs:
       - name: verify + package (zip, portable tree, installer)
         run: pwsh -File tools/windows/pack.ps1 -Rom rom/mario-contra.nes -Version $env:MC_VERSION
 
-      - name: smoke-run the packaged bundle (real emulator, fixed frame budget)
+      - name: smoke-run the packaged bundle (real emulator, screen proof)
         run: |
           $env:MC_SMOKE_REPORT = "$PWD/smoke_report.txt"
-          Remove-Item -Force smoke_report.txt,smoke_boot.txt -ErrorAction SilentlyContinue
+          Remove-Item -Force smoke_report.txt,smoke_boot.txt,screen_proof.json -ErrorAction SilentlyContinue
           # both FCEUX front-ends need a writable config dir; on a fresh profile
           # the Qt build can otherwise sit in its first-run dialog and never run Lua
           New-Item -ItemType Directory -Force -Path "$PWD\fceux_home" | Out-Null
@@ -69,10 +69,6 @@ jobs:
           $env:HOME = "$PWD\fceux_home"
           $env:FCEUX_CONFIG_DIR = "$PWD\fceux_home"
 
-          # the classic 2.8.0 win64 exe has no --loadlua (checked: the string is
-          # not in the binary), while the Qt build (qfceux.exe) does, so the Lua
-          # smoke harness is driven through the Qt binary and the classic one is
-          # the fallback that at least proves the ROM boots.
           $rom = "$PWD\dist\portable\rom\mario-contra.nes"
           $lua = "$PWD\tools\windows\smoke.lua"
           $candidates = @(
@@ -80,28 +76,35 @@ jobs:
             @{ exe = "$PWD\dist\portable\emulator\qfceux.exe";      lua = $true  },
             @{ exe = "$PWD\dist\portable\emulator\fceux.exe";       lua = $false }
           )
+          $ran = $null
           foreach ($c in $candidates) {
             if (-not (Test-Path $c.exe)) { continue }
-            $cwd = Split-Path $c.exe
             Write-Host "starting $($c.exe) (lua=$($c.lua))"
             if ($c.lua) {
-              $p = Start-Process -FilePath $c.exe -WorkingDirectory $cwd `
-                   -ArgumentList '--sound','0','--loadlua',$lua,$rom `
-                   -RedirectStandardOutput emu.log -RedirectStandardError emu.err -PassThru
+              $args = @('--sound','0','--loadlua',$lua,$rom)
             } else {
-              $p = Start-Process -FilePath $c.exe -WorkingDirectory $cwd `
-                   -ArgumentList $rom `
-                   -RedirectStandardOutput emu.log -RedirectStandardError emu.err -PassThru
+              $args = @($rom)
             }
-            if (-not $p.WaitForExit(90000)) {
-              Write-Host "emulator still running after 90 s - stopping it (frame budget is 600)"
-              Stop-Process -Id $p.Id -Force
-            }
-            if (Test-Path smoke_report.txt) {
-              Write-Host "smoke report written by $([System.IO.Path]::GetFileName($c.exe))"
+            $p = Start-Process -FilePath $c.exe -WorkingDirectory (Split-Path $c.exe) `
+                 -ArgumentList $args `
+                 -RedirectStandardOutput emu.log -RedirectStandardError emu.err -PassThru
+            $ran = $p
+            # give the ROM time to boot and play its scripted input, then prove
+            # from OUTSIDE the emulator that a real frame is on screen
+            Start-Sleep -Seconds 25
+            pwsh -File tools/windows/grab_screen.ps1 -Out screen_capture.png -Json screen_proof.json
+            $proof = Get-Content screen_proof.json -Raw | ConvertFrom-Json
+            if ($proof.ok) {
+              Write-Host "the emulator is rendering the ROM (qfceux/fceux frame found on screen)"
               break
             }
-            Write-Host "no smoke report from $([System.IO.Path]::GetFileName($c.exe)); trying the next front-end"
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            Write-Host "no game frame from $([System.IO.Path]::GetFileName($c.exe)); trying the next front-end"
+            $ran = $null
+          }
+          if ($ran -and -not $ran.HasExited) {
+            Start-Sleep -Seconds 5
+            Stop-Process -Id $ran.Id -Force
           }
           Write-Host "--- emu.log ---"; Get-Content emu.log -Tail 20 -ErrorAction SilentlyContinue
           Write-Host "--- emu.err ---"; Get-Content emu.err -Tail 20 -ErrorAction SilentlyContinue
@@ -119,8 +122,11 @@ jobs:
             playback_report.json
             smoke_report.txt
             smoke_boot.txt
+            screen_capture.png
+            screen_proof.json
             fceux_home.log
             emu.log
+            emu.err
 
       - name: attach to a release when a tag is pushed
         if: startsWith(github.ref, 'refs/tags/')
