@@ -54,12 +54,18 @@ function Save-WindowBitmap([IntPtr]$hWnd, [string]$path) {
   return $bmp
 }
 
-# the palette entries the game draws with (src/palette.inc)
+# The colours the ROM actually draws, measured from a real FCEUX capture of this
+# ROM (not guessed): FCEUX maps the NES palette to these RGB triples.
+#   sky   $21 -> #3CBEFF   (the entire upper field)
+#   earth $17 -> #CB4D0C   (the bottom ground band + brick rows)
+#   hud   $27 -> #FF9A38   (HUD letters and digits)
+# A window that contains all three at once can only be this game's picture:
+# those are three unrelated palette entries, and the shapes they form (a huge
+# upper field, a solid bottom band) are checked by the counts below.
 $targets = @{
-  sky    = @(92, 148, 252)     # $3C blue backdrop
-  ground = @(200, 76, 12)      # floor band
-  brick  = @(228, 116, 28)
-  hud    = @(252, 172, 96)     # HUD letters / digits
+  sky   = @(60, 190, 255)      # NES $21
+  earth = @(203, 77, 12)       # NES $17
+  hud   = @(255, 154, 56)      # NES $27
 }
 
 $deadline = (Get-Date).AddSeconds($WaitSeconds)
@@ -80,7 +86,7 @@ $diag = [ordered]@{
   title         = if ($proc) { $proc.MainWindowTitle } else { '' }
   exited        = if ($proc) { $proc.HasExited } else { $true }
   window_capture = $false
-  sky = 0; ground = 0; brick = 0; hud = 0
+  sky = 0; earth = 0; hud = 0
   ok = $false
 }
 
@@ -109,9 +115,12 @@ if ($bmp) {
     }
   }
   $diag.size = "$($bmp.Width)x$($bmp.Height)"
+  $total = $bmp.Width * $bmp.Height
   $bmp.Dispose()
-  # the game screen is mostly sky with a solid ground band at the bottom
-  $diag.ok = ($diag.sky -gt 500) -and (($diag.ground + $diag.brick) -gt 200)
+  # a real game frame is dominated by the sky field with a solid earth band
+  $diag.ok = ($diag.sky -gt ($total * 0.10)) -and
+             ($diag.earth -gt ($total * 0.02)) -and
+             ($diag.hud -gt 50)
 }
 
 $diag | ConvertTo-Json | Set-Content -Path (Join-Path $PWD $Json) -Encoding utf8

@@ -130,8 +130,8 @@ jobs:
                  -ProcessName $c.name -Out window_capture.png -Json window_proof.json -WaitSeconds 25
             if (Test-Path window_proof.json) {
               $proof = Get-Content window_proof.json -Raw | ConvertFrom-Json
-              Write-Host ("window proof: title='{0}' sky={1} ground={2} brick={3} hud={4} ok={5}" -f `
-                          $proof.title, $proof.sky, $proof.ground, $proof.brick, $proof.hud, $proof.ok)
+              Write-Host ("window proof: title='{0}' sky={1} earth={2} hud={3} ok={4}" -f `
+                          $proof.title, $proof.sky, $proof.earth, $proof.hud, $proof.ok)
               if ($proof.ok) { $verified = $true }
             }
             if ($verified) {
