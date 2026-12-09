@@ -113,6 +113,7 @@ jobs:
           python tools/windows/console_stats.py emu.log smoke_report.txt
 
       - name: publish artefacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: mario-contra-windows

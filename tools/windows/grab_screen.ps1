@@ -51,6 +51,9 @@ for ($y = 0; $y -lt $bounds.Height; $y += $step) {
 $bmp.Dispose()
 
 # a real 256x224 NES frame is mostly sky + ground; ask for a clear signal
+# a real frame has BOTH the sky band and the ground band; ground-orange alone
+# can be an installer window or a file dialog, and sky alone can be a desktop
+# wallpaper, so both are required at once.
 $ok = ($counts['sky'] -gt 2000) -and (($counts['ground'] + $counts['brick']) -gt 500)
 $proof = [ordered]@{
   screen   = "$($bounds.Width)x$($bounds.Height)"
