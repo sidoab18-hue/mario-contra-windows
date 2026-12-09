@@ -20,38 +20,39 @@ Add-Type -AssemblyName System.Drawing
 $code = @'
 using System;
 using System.Runtime.InteropServices;
-using System.Drawing;
 
 public class WinCap {
   [DllImport("user32.dll")]
   public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
-  [DllImport("user32.dll")]
-  public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")]
   public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")]
   public static extern bool IsWindowVisible(IntPtr hWnd);
   [StructLayout(LayoutKind.Sequential)]
   public struct RECT { public int Left, Top, Right, Bottom; }
-
-  public static Bitmap Grab(IntPtr hWnd) {
-    RECT r;
-    if (!GetWindowRect(hWnd, out r)) return null;
-    int w = r.Right - r.Left, h = r.Bottom - r.Top;
-    if (w <= 0 || h <= 0) return null;
-    Bitmap bmp = new Bitmap(w, h);
-    using (Graphics g = Graphics.FromImage(bmp)) {
-      IntPtr hdc = g.GetHdc();
-      // 2 = PW_RENDERFULLCONTENT: works for GPU-composited windows too
-      bool ok = PrintWindow(hWnd, hdc, 2);
-      g.ReleaseHdc(hdc);
-      if (!ok) return null;
-    }
-    return bmp;
-  }
 }
 '@
-Add-Type -TypeDefinition $code -ReferencedAssemblies System.Drawing | Out-Null
+# only the P/Invokes are compiled: System.Drawing.Bitmap lives in
+# System.Drawing.Common on .NET Core, so the bitmap is built in PowerShell
+Add-Type -TypeDefinition $code | Out-Null
+
+function Save-WindowBitmap([IntPtr]$hWnd, [string]$path) {
+  $r = New-Object WinCap+RECT
+  if (-not [WinCap]::GetWindowRect($hWnd, [ref]$r)) { return $null }
+  $w = $r.Right - $r.Left
+  $h = $r.Bottom - $r.Top
+  if ($w -le 0 -or $h -le 0) { return $null }
+  $bmp = New-Object System.Drawing.Bitmap($w, $h)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $hdc = $g.GetHdc()
+  # 2 = PW_RENDERFULLCONTENT: also works for GPU-composited windows
+  $ok = [WinCap]::PrintWindow($hWnd, $hdc, 2)
+  $g.ReleaseHdc($hdc)
+  $g.Dispose()
+  if (-not $ok) { $bmp.Dispose(); return $null }
+  $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+  return $bmp
+}
 
 # the palette entries the game draws with (src/palette.inc)
 $targets = @{
@@ -84,19 +85,17 @@ $diag = [ordered]@{
 }
 
 if ($proc) {
-  $bmp = [WinCap]::Grab($proc.MainWindowHandle)
   # a Qt window can need a moment before it paints
   $tries = 0
-  while (($bmp -eq $null) -and $tries -lt 6) {
-    Start-Sleep -Seconds 2
-    $bmp = [WinCap]::Grab($proc.MainWindowHandle)
+  while (($bmp -eq $null) -and $tries -lt 8) {
+    $bmp = Save-WindowBitmap $proc.MainWindowHandle (Join-Path $PWD $Out)
+    if ($bmp -eq $null) { Start-Sleep -Seconds 2 }
     $tries++
   }
 }
 
 if ($bmp) {
   $diag.window_capture = $true
-  $bmp.Save((Join-Path $PWD $Out), [System.Drawing.Imaging.ImageFormat]::Png)
   $step = 1
   for ($y = 0; $y -lt $bmp.Height; $y += $step) {
     for ($x = 0; $x -lt $bmp.Width; $x += $step) {
